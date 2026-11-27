@@ -14,6 +14,7 @@ button{font:inherit;color:var(--tx);background:var(--cd);border:1px solid var(--
 .seg{display:flex;border:1px solid var(--ln);border-radius:12px;overflow:hidden}
 .seg button{border:0;border-radius:0}.seg .on{background:var(--ac);color:#04222a;font-weight:700}
 #start{background:var(--ac);color:#04222a;font-weight:700;font-size:18px;padding:16px;border:0}
+#start:disabled{opacity:.35;cursor:not-allowed}
 svg{width:100%;display:block}
 #dig{text-align:center;padding:44px 0}
 #dv{font:700 104px ui-monospace,monospace;color:var(--ac);display:block;line-height:1}
@@ -40,12 +41,12 @@ th{color:var(--mu);font-weight:500}td:first-child,th:first-child{text-align:left
  <div id="warn" hidden></div>
 </section>
 <div class="mini"><div class="card"><small>Jarak</small><b id="mj">0.00 km</b></div><div class="card"><small>Waktu</small><b id="mw">00:00:00</b></div></div>
-<button id="start">Mulai</button>
+<button id="start" disabled>Mulai</button>
 <div id="sw" hidden>Geser untuk berhenti<div id="swh">»</div></div>
 <section id="st" class="card" hidden><h2>Statistik perjalanan</h2>
  <div class="g2"><div><small>Kecepatan tertinggi</small><b id="a"></b></div><div><small>Kecepatan rata-rata</small><b id="b"></b></div>
  <div><small>Jarak</small><b id="c"></b></div><div><small>Waktu</small><b id="d"></b></div></div></section>
-<section class="card"><h2>Catatan per menit</h2>
+<section id="lgc" class="card" hidden><h2>Catatan per menit</h2>
  <div id="lg"></div>
  <div class="row"><button id="sT">Simpan .txt</button><button id="sI">Simpan gambar</button></div></section>
 </main>
@@ -116,37 +117,42 @@ $("bJ").onclick=$("bD").onclick=e=>{const j=e.target.id=="bJ";$("svg").toggleAtt
 
 /* ===== Spedometer ===== */
 const fmt=s=>[s/3600|0,s%3600/60|0,s%60].map(x=>String(x).padStart(2,"0")).join(":");
-let run=0,wid,tm,t0=0,el=0,dist=0,mx=0,spd=0,last=null,log=[],wl=null;
+let run=0,wid=null,tm,gps=0,lf=0,tl=0,lm=0,el=0,dist=0,mx=0,spd=0,last=null,log=[],wl=null; // gps=1 hanya saat sinyal valid (<=6 m)
 const hav=(a,b,c,d)=>{const r=Math.PI/180,x=(c-a)*r,y=(d-b)*r,h=Math.sin(x/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(y/2)**2;return 12742000*Math.asin(Math.sqrt(h))};
 function tampil(v,ok){const t=ok?Math.round(v):"--";$("sv").textContent=t;$("dv").textContent=t;$("nd").style.transform=`rotate(${-135+Math.min(v,MAX)/MAX*270}deg)`}
-function weak(b,m){$("warn").hidden=!b;$("warn").textContent=m||"GPS lemah tidak mendukung spedometer"}
+function weak(b,m){$("start").disabled=b;$("warn").hidden=!b;$("warn").textContent=m||"GPS lemah tidak mendukung spedometer"}
 function S(){const h=el/3600;return{mx,av:h>0?dist/h:0,km:dist,w:el}}
 function drawLog(){$("lg").innerHTML=log.length?`<table><tr><th>Waktu</th><th>km/jam</th><th>Jarak</th><th>Rata²</th></tr>${log.map(r=>`<tr><td>${r.m}</td><td>${r.v}</td><td>${r.km.toFixed(2)}</td><td>${r.av.toFixed(1)}</td></tr>`).join("")}</table>`:`<small>Belum ada catatan. Satu baris dicatat tiap menit.</small>`;$("lg").scrollTop=1e6}
-function catat(){log.push({m:fmt(el),v:Math.round(spd),km:dist,av:S().av});drawLog()}
-function tick(){el=Math.floor((Date.now()-t0)/1000);$("mw").textContent=fmt(el);$("mj").textContent=dist.toFixed(2)+" km";if(el>0&&el%60==0)catat()}
+function catat(){log.push({m:fmt(Math.floor(el)),v:Math.round(spd),km:dist,av:S().av});drawLog()}
+function tick(){
+ const n=Date.now();
+ if(gps)el+=(n-tl)/1000; // waktu hanya bertambah saat GPS valid
+ tl=n;
+ $("mw").textContent=fmt(Math.floor(el));$("mj").textContent=dist.toFixed(2)+" km";
+ if(Math.floor(el/60)>lm){lm=Math.floor(el/60);catat()}
+}
 function pos(p){
  const c=p.coords;
- if(!(c.accuracy<=6)){weak(true);last=null;spd=0;tampil(0,0);return} // akurasi >6 m: tidak dipakai
- weak(false);let v=0;
+ if(!(c.accuracy<=6)){gps=0;weak(true);last=null;spd=0;tampil(0,0);return} // akurasi >6 m: tidak dipakai
+ weak(false);gps=1;lf=Date.now();if(!run){last=null;tampil(0,1);return}let v=0;
  if(last){const dt=(p.timestamp-last.t)/1000,d=hav(last.a,last.o,c.latitude,c.longitude);
   if(dt>0){v=c.speed!=null&&!isNaN(c.speed)?c.speed*3.6:d/dt*3.6;if(v<2)v=0;else dist+=d/1000}}
  last={a:c.latitude,o:c.longitude,t:p.timestamp};spd=v;mx=Math.max(mx,v);tampil(v,1);cek(PEMICU=="jarak"?dist:v);
 }
-function err(e){weak(true,e.code==1?"Izinkan akses lokasi untuk memakai spedometer":null)}
+function err(e){gps=0;last=null;spd=0;tampil(0,0);weak(true,e.code==1?"Izinkan akses lokasi untuk memakai spedometer":null)}
 $("start").onclick=async()=>{
- run=1;dist=mx=spd=el=0;last=null;log=[];drawLog();$("st").hidden=1;
+ if(!gps)return; // GPS harus siap dulu
+ run=1;dist=mx=spd=el=lm=0;last=null;log=[];drawLog();$("st").hidden=1;$("lgc").hidden=1;
  const a=done.has(0);done.clear();if(a)done.add(0); // tautan awal tidak diklik ganda
- t0=Date.now();tick();tm=setInterval(tick,1000);
- $("start").hidden=1;$("sw").hidden=0;weak(true);tampil(0,0);
+ tl=Date.now();tick();tm=setInterval(tick,1000);
+ $("start").hidden=1;$("sw").hidden=0;tampil(0,1);
  try{wl=await navigator.wakeLock.request("screen")}catch(e){}
- if(!navigator.geolocation)return;
- wid=navigator.geolocation.watchPosition(pos,err,{enableHighAccuracy:true,maximumAge:0,timeout:20000});
 };
 function stop(){
- run=0;navigator.geolocation.clearWatch(wid);clearInterval(tm);tick();if(wl)wl.release().catch(()=>{});
- if(el%60)catat();weak(false);tampil(0,1);
+ run=0;clearInterval(tm);tick();if(wl)wl.release().catch(()=>{});
+ if(Math.floor(el)>lm*60)catat();weak(!gps);tampil(0,gps);
  $("sw").hidden=1;$("start").hidden=0;$("start").textContent="Mulai lagi";
- const s=S();$("a").textContent=s.mx.toFixed(1)+" km/jam";$("b").textContent=s.av.toFixed(1)+" km/jam";$("c").textContent=s.km.toFixed(2)+" km";$("d").textContent=fmt(s.w);$("st").hidden=0;
+ const s=S();$("a").textContent=s.mx.toFixed(1)+" km/jam";$("b").textContent=s.av.toFixed(1)+" km/jam";$("c").textContent=s.km.toFixed(2)+" km";$("d").textContent=fmt(s.w);$("st").hidden=0;$("lgc").hidden=0;
 }
 /* geser untuk berhenti */
 const h=$("swh");let dx=null,sx=0;const mxw=()=>$("sw").clientWidth-h.offsetWidth-8;
@@ -161,4 +167,7 @@ $("sI").onclick=()=>{const L=teks(),c=document.createElement("canvas");c.width=7
  x.fillStyle="#0b0d12";x.fillRect(0,0,c.width,c.height);x.font="20px monospace";
  L.forEach((t,i)=>{x.fillStyle=i?"#e8ecf3":"#22d3ee";x.fillText(t,24,44+i*30)});c.toBlob(b=>dl(b,"spedometer.png"))};
 drawLog();
+setInterval(()=>{if(gps&&Date.now()-lf>5000){gps=0;last=null;spd=0;tampil(0,0);weak(true)}},1000); // sinyal GPS hilang
+weak(true); // Mulai nonaktif sampai GPS memenuhi syarat
+if(navigator.geolocation)wid=navigator.geolocation.watchPosition(pos,err,{enableHighAccuracy:true,maximumAge:0,timeout:20000});
 </script></body></html>
